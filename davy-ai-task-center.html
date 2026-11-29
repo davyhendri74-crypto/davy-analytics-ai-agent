@@ -6,7 +6,7 @@
 *{box-sizing:border-box}body{margin:0;background:#eef3f8;color:#14243b;font:15px system-ui;padding:18px}main{max-width:900px;margin:auto}header,.card{background:#fff;border:1px solid #d7e1ed;border-radius:16px;padding:18px;margin-bottom:14px;box-shadow:0 2px 8px #19324a0a}h1{margin:0 0 5px;font-size:23px}h2{font-size:17px;margin:0 0 14px}p,small{color:#647b91}form{display:grid;gap:10px}input,select,textarea,button{padding:12px;border-radius:10px;border:1px solid #cbdbe8;background:#fff;color:#14243b;font:inherit;width:100%}textarea{min-height:75px}button{cursor:pointer;background:#246487;color:#fff;border:0;font-weight:700}button:disabled{opacity:.6;cursor:wait}.stats{display:flex;gap:8px;flex-wrap:wrap}.pill{background:#e9f1f7;padding:7px 10px;border-radius:99px;color:#286184;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.task{padding:14px 0;border-bottom:1px solid #d7e1ed}.task:last-child{border:0}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.task select{width:auto;max-width:100%;padding:8px}.delete{background:#9a3d4d;width:auto;padding:8px 12px}.muted{font-size:12px;color:#647b91}.status{margin-top:10px;padding:11px;border-radius:10px;background:#edf3f8;color:#325b7b;font-size:13px;white-space:pre-wrap}.hidden{display:none!important}.logout{background:#e5edf5;color:#17334e;border:1px solid #cbdbe8;width:auto}.task-title{overflow-wrap:anywhere}@media(max-width:650px){.grid{grid-template-columns:1fr}body{padding:10px}}
 </style></head><body><main>
 <header><h1>🏢 Davy AI Office · Task Center</h1><p>Task management — cloud sync via Supabase</p><div class="stats"><span class="pill" id="total">0 tugas</span><span class="pill" id="open">0 belum selesai</span><span class="pill" id="done">0 selesai</span></div></header>
-<section class="card" id="loginCard"><h2>Masuk ke Task Center</h2><p class="muted">Gunakan akun Supabase yang telah terdaftar. Tugas hanya dapat dilihat oleh pemilik akun.</p><form id="loginForm"><input id="email" type="email" autocomplete="username" required placeholder="Email akun"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button id="loginButton">Masuk</button></form><div class="status" id="loginMessage">Silakan masuk untuk memuat tugas dari cloud.</div></section>
+<section class="card" id="loginCard"><h2>Masuk ke Task Center</h2><p class="muted">Gunakan akun Supabase yang telah terdaftar. Tugas hanya dapat dilihat oleh pemilik akun.</p><form id="loginForm"><input id="email" type="email" autocomplete="username" required placeholder="Email akun"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button id="loginButton">Masuk</button></form><div style="margin-top:10px;text-align:right"><button type="button" class="logout" id="forgotButton">Lupa password?</button></div><form id="forgotForm" class="hidden" style="margin-top:12px"><p class="muted">Masukkan email akun Supabase. Kami akan mengirim tautan untuk membuat password baru.</p><input id="resetEmail" type="email" autocomplete="email" required placeholder="Email akun"><button id="sendResetButton">Kirim tautan reset</button><button type="button" class="logout" id="cancelForgotButton">Batal</button></form><form id="newPasswordForm" class="hidden" style="margin-top:12px"><h2>Buat password baru</h2><input id="newPassword" type="password" minlength="8" autocomplete="new-password" required placeholder="Password baru (minimal 8 karakter)"><input id="confirmPassword" type="password" minlength="8" autocomplete="new-password" required placeholder="Ulangi password baru"><button id="savePasswordButton">Simpan password baru</button></form><div class="status" id="loginMessage">Silakan masuk untuk memuat tugas dari cloud.</div></section>
 <section class="card hidden" id="taskPanel"><div class="row"><h2 id="signedInLabel">Tugas saya</h2><button class="logout" id="logoutButton">Keluar</button></div>
 <div class="grid"><div><h2>Tambah tugas</h2><form id="taskForm"><input id="taskTitle" required maxlength="160" placeholder="Contoh: Promosi buku Game Theory"><select id="agent"><option>AI Secretary</option><option>AI Marketing</option><option>AI Sales</option><option>AI Researcher</option><option>AI Data Analyst</option><option>Davy AI Manager</option><option>Human Operator</option></select><textarea id="notes" placeholder="Catatan / instruksi (opsional)"></textarea><button id="addButton">+ Simpan tugas</button></form></div><div><h2>Ringkasan</h2><p class="muted">Status tugas tersimpan di database Supabase. Perubahan dapat dibuka dari perangkat lain setelah login dengan akun yang sama.</p><button class="logout" id="refreshButton">Muat ulang tugas</button><div class="status" id="taskMessage">Menyiapkan daftar tugas...</div></div></div>
 <hr style="border:0;border-top:1px solid #d7e1ed;margin:20px 0"><h2>Daftar tugas</h2><div id="list"><p class="muted">Memuat...</p></div></section>
@@ -39,6 +39,31 @@
     if(error){message('taskMessage','Tidak dapat membaca tugas: '+error.message+'\nPastikan SQL supabase-office-tasks.sql sudah dijalankan di SQL Editor.');return;}
     tasks=data||[];render();message('taskMessage','Tugas tersinkron dari Supabase.');
   }
+  const recoveryMode = window.location.hash.includes('type=recovery') || new URLSearchParams(window.location.search).get('mode')==='reset';
+  if(recoveryMode){$('loginForm').classList.add('hidden');$('forgotButton').classList.add('hidden');$('newPasswordForm').classList.remove('hidden');message('loginMessage','Tautan pemulihan terdeteksi. Silakan buat password baru.');}
+  $('forgotButton').addEventListener('click',()=>{$('forgotForm').classList.remove('hidden');$('resetEmail').value=$('email').value.trim();});
+  $('cancelForgotButton').addEventListener('click',()=>{$('forgotForm').classList.add('hidden');});
+  $('forgotForm').addEventListener('submit',async e=>{
+    e.preventDefault();$('sendResetButton').disabled=true;message('loginMessage','Mengirim tautan pemulihan...');
+    const email=$('resetEmail').value.trim();
+    const {error}=await client.auth.resetPasswordForEmail(email,{redirectTo:'https://davyhendri74-crypto.github.io/davy-analytics-ai-agent/davy-ai-task-center.html'});
+    $('sendResetButton').disabled=false;
+    if(error){message('loginMessage','Gagal mengirim reset password: '+error.message);return;}
+    message('loginMessage','Jika email terdaftar, tautan pemulihan telah dikirim. Periksa Inbox atau Spam.');
+    $('forgotForm').classList.add('hidden');
+  });
+  $('newPasswordForm').addEventListener('submit',async e=>{
+    e.preventDefault();const pw=$('newPassword').value;const confirm=$('confirmPassword').value;
+    if(pw.length<8){message('loginMessage','Password minimal 8 karakter.');return;}
+    if(pw!==confirm){message('loginMessage','Konfirmasi password tidak sama.');return;}
+    $('savePasswordButton').disabled=true;message('loginMessage','Menyimpan password baru...');
+    const {error}=await client.auth.updateUser({password:pw});
+    $('savePasswordButton').disabled=false;
+    if(error){message('loginMessage','Gagal mengganti password: '+error.message);return;}
+    history.replaceState(null,'',window.location.pathname);
+    $('newPasswordForm').classList.add('hidden');$('loginForm').classList.remove('hidden');$('forgotButton').classList.remove('hidden');
+    message('loginMessage','Password berhasil diperbarui. Silakan masuk menggunakan password baru.');
+  });
   $('loginForm').addEventListener('submit',async e=>{
     e.preventDefault();$('loginButton').disabled=true;message('loginMessage','Memeriksa akun...');
     const {data,error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
