@@ -1,18 +1,79 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Davy AI Office | Task Center</title><style>
-*{box-sizing:border-box}body{margin:0;background:#07111f;color:#eef5ff;font:15px system-ui;padding:18px}main{max-width:760px;margin:auto}header,.card{background:#112137;border:1px solid #2b4058;border-radius:16px;padding:18px;margin-bottom:14px}h1{margin:0 0 5px;font-size:22px}p,small{color:#9db0c8}form{display:grid;gap:10px}input,select,button{padding:12px;border-radius:10px;border:1px solid #38506b;background:#091625;color:#eef5ff;font:inherit}button{cursor:pointer;background:#0f766e;border:0;font-weight:700}.task{padding:13px 0;border-bottom:1px solid #2b4058}.task:last-child{border:0}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.task select{padding:8px}.delete{background:#542b3a}.stats{display:flex;gap:8px;flex-wrap:wrap}.pill{background:#091625;padding:7px 10px;border-radius:99px;color:#5eead4;font-size:12px}</style></head><body><main>
-<header><h1>🏢 Davy AI Office · Task Center</h1><p>Pengelolaan tugas tim virtual Davy AI</p><div class="stats"><span class="pill" id="total">0 tugas</span><span class="pill" id="open">0 belum selesai</span></div></header>
-<section class="card"><h2>Tambah tugas</h2><form id="form"><input id="title" required maxlength="160" placeholder="Contoh: Promosi buku Game Theory"><select id="agent"><option>AI Secretary</option><option>AI Marketing</option><option>AI Sales</option><option>AI Researcher</option><option>AI Data Analyst</option><option>Davy AI Manager</option><option>Human Operator</option></select><button>+ Tambah tugas</button></form></section>
-<section class="card"><h2>Daftar tugas</h2><div id="list"></div><small>Data tersimpan secara lokal di browser/perangkat ini.</small></section>
-<p><small>Versi awal Task Center. Sinkronisasi cloud Supabase dan eksekusi tugas otomatis AI belum diaktifkan.</small></p>
-</main><script>
-const key="davyOfficeTaskCenter_v1";let tasks=[];
-try{tasks=JSON.parse(localStorage.getItem(key)||"[]");if(!Array.isArray(tasks))tasks=[]}catch(e){tasks=[]}
-const $=id=>document.getElementById(id);
-function save(){localStorage.setItem(key,JSON.stringify(tasks))}
-function esc(s){return String(s).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]))}
-function draw(){$("total").textContent=tasks.length+" tugas";$("open").textContent=tasks.filter(t=>t.status!=="Selesai").length+" belum selesai";
-$("list").innerHTML=tasks.length?tasks.map(t=>'<div class="task"><div class="row"><b>'+esc(t.title)+'</b><button class="delete" data-del="'+t.id+'">Hapus</button></div><p>Penanggung jawab: '+esc(t.agent)+'</p><select data-status="'+t.id+'"><option '+(t.status==="Belum dimulai"?"selected":"")+' value="Belum dimulai">Belum dimulai</option><option '+(t.status==="Dalam proses"?"selected":"")+' value="Dalam proses">Dalam proses</option><option '+(t.status==="Selesai"?"selected":"")+' value="Selesai">Selesai</option></select></div>').join(""):'<p>Belum ada tugas. Tambahkan tugas pertama di atas.</p>';
-document.querySelectorAll("[data-status]").forEach(s=>s.onchange=()=>{const t=tasks.find(t=>t.id===s.dataset.status);if(t){t.status=s.value;save();draw()}});
-document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{tasks=tasks.filter(t=>t.id!==b.dataset.del);save();draw()})}
-$("form").onsubmit=e=>{e.preventDefault();const title=$("title").value.trim();if(!title)return;tasks.unshift({id:String(Date.now()),title,agent:$("agent").value,status:"Belum dimulai",createdAt:new Date().toISOString()});save();draw();$("title").value=""};draw();
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Davy AI Office · Task Center</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f8;color:#14243b;font:15px system-ui;padding:18px}main{max-width:900px;margin:auto}header,.card{background:#fff;border:1px solid #d7e1ed;border-radius:16px;padding:18px;margin-bottom:14px;box-shadow:0 2px 8px #19324a0a}h1{margin:0 0 5px;font-size:23px}h2{font-size:17px;margin:0 0 14px}p,small{color:#647b91}form{display:grid;gap:10px}input,select,textarea,button{padding:12px;border-radius:10px;border:1px solid #cbdbe8;background:#fff;color:#14243b;font:inherit;width:100%}textarea{min-height:75px}button{cursor:pointer;background:#246487;color:#fff;border:0;font-weight:700}button:disabled{opacity:.6;cursor:wait}.stats{display:flex;gap:8px;flex-wrap:wrap}.pill{background:#e9f1f7;padding:7px 10px;border-radius:99px;color:#286184;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.task{padding:14px 0;border-bottom:1px solid #d7e1ed}.task:last-child{border:0}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.task select{width:auto;max-width:100%;padding:8px}.delete{background:#9a3d4d;width:auto;padding:8px 12px}.muted{font-size:12px;color:#647b91}.status{margin-top:10px;padding:11px;border-radius:10px;background:#edf3f8;color:#325b7b;font-size:13px;white-space:pre-wrap}.hidden{display:none!important}.logout{background:#e5edf5;color:#17334e;border:1px solid #cbdbe8;width:auto}.task-title{overflow-wrap:anywhere}@media(max-width:650px){.grid{grid-template-columns:1fr}body{padding:10px}}
+</style></head><body><main>
+<header><h1>🏢 Davy AI Office · Task Center</h1><p>Task management — cloud sync via Supabase</p><div class="stats"><span class="pill" id="total">0 tugas</span><span class="pill" id="open">0 belum selesai</span><span class="pill" id="done">0 selesai</span></div></header>
+<section class="card" id="loginCard"><h2>Masuk ke Task Center</h2><p class="muted">Gunakan akun Supabase yang telah terdaftar. Tugas hanya dapat dilihat oleh pemilik akun.</p><form id="loginForm"><input id="email" type="email" autocomplete="username" required placeholder="Email akun"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button id="loginButton">Masuk</button></form><div class="status" id="loginMessage">Silakan masuk untuk memuat tugas dari cloud.</div></section>
+<section class="card hidden" id="taskPanel"><div class="row"><h2 id="signedInLabel">Tugas saya</h2><button class="logout" id="logoutButton">Keluar</button></div>
+<div class="grid"><div><h2>Tambah tugas</h2><form id="taskForm"><input id="taskTitle" required maxlength="160" placeholder="Contoh: Promosi buku Game Theory"><select id="agent"><option>AI Secretary</option><option>AI Marketing</option><option>AI Sales</option><option>AI Researcher</option><option>AI Data Analyst</option><option>Davy AI Manager</option><option>Human Operator</option></select><textarea id="notes" placeholder="Catatan / instruksi (opsional)"></textarea><button id="addButton">+ Simpan tugas</button></form></div><div><h2>Ringkasan</h2><p class="muted">Status tugas tersimpan di database Supabase. Perubahan dapat dibuka dari perangkat lain setelah login dengan akun yang sama.</p><button class="logout" id="refreshButton">Muat ulang tugas</button><div class="status" id="taskMessage">Menyiapkan daftar tugas...</div></div></div>
+<hr style="border:0;border-top:1px solid #d7e1ed;margin:20px 0"><h2>Daftar tugas</h2><div id="list"><p class="muted">Memuat...</p></div></section>
+<p class="muted">Davy AI Office · Task Center. Task records are cloud-stored; AI agent execution is not triggered by creating a task.</p>
+</main>
+<script>
+(() => {
+  const SUPABASE_URL = 'https://mfdbaavnikrdqalqqwgj.supabase.co';
+  // Publishable/anon key is intended for browser use. Never put a service_role or secret key here.
+  const SUPABASE_KEY = 'sb_publishable_trIKLSK3hkLrqMDaL25U0A_SuWkO9Yc';
+  const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const $ = id => document.getElementById(id);
+  let tasks = [];
+  const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  function message(id, text){ $(id).textContent = text; }
+  function signedIn(user){
+    $('loginCard').classList.toggle('hidden',!!user);
+    $('taskPanel').classList.toggle('hidden',!user);
+    if(user) $('signedInLabel').textContent='Tugas · '+(user.email||'akun terautentikasi');
+  }
+  function render(){
+    $('total').textContent=tasks.length+' tugas';
+    $('open').textContent=tasks.filter(t=>t.status!=='Selesai').length+' belum selesai';
+    $('done').textContent=tasks.filter(t=>t.status==='Selesai').length+' selesai';
+    $('list').innerHTML=tasks.length?tasks.map(t=>'<div class="task"><div class="row"><b class="task-title">'+escapeHtml(t.title)+'</b><button class="delete" data-delete="'+t.id+'">Hapus</button></div><p class="muted">Penanggung jawab: '+escapeHtml(t.agent)+' · Dibuat: '+new Date(t.created_at).toLocaleString('id-ID')+'</p>'+(t.notes?'<p>'+escapeHtml(t.notes)+'</p>':'')+'<select data-status="'+t.id+'"><option '+(t.status==='Belum dimulai'?'selected':'')+' value="Belum dimulai">Belum dimulai</option><option '+(t.status==='Dalam proses'?'selected':'')+' value="Dalam proses">Dalam proses</option><option '+(t.status==='Selesai'?'selected':'')+' value="Selesai">Selesai</option></select></div>').join(''):'<p class="muted">Belum ada tugas. Tambahkan tugas pertama.</p>';
+  }
+  async function loadTasks(){
+    message('taskMessage','Mengambil tugas dari Supabase...');
+    const {data,error}=await client.from('office_tasks').select('id,title,agent,status,notes,created_at').order('created_at',{ascending:false});
+    if(error){message('taskMessage','Tidak dapat membaca tugas: '+error.message+'\nPastikan SQL supabase-office-tasks.sql sudah dijalankan di SQL Editor.');return;}
+    tasks=data||[];render();message('taskMessage','Tugas tersinkron dari Supabase.');
+  }
+  $('loginForm').addEventListener('submit',async e=>{
+    e.preventDefault();$('loginButton').disabled=true;message('loginMessage','Memeriksa akun...');
+    const {data,error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+    $('loginButton').disabled=false;
+    if(error){message('loginMessage','Login gagal: '+error.message);return;}
+    $('password').value='';signedIn(data.user);await loadTasks();
+  });
+  $('taskForm').addEventListener('submit',async e=>{
+    e.preventDefault();$('addButton').disabled=true;
+    const title=$('taskTitle').value.trim();
+    const {data:{user}}=await client.auth.getUser();
+    if(!user){message('taskMessage','Sesi tidak aktif. Silakan login kembali.');$('addButton').disabled=false;return;}
+    const {error}=await client.from('office_tasks').insert({user_id:user.id,title,agent:$('agent').value,notes:$('notes').value.trim()});
+    $('addButton').disabled=false;
+    if(error){message('taskMessage','Gagal menyimpan tugas: '+error.message);return;}
+    $('taskForm').reset();message('taskMessage','Tugas berhasil disimpan di cloud.');await loadTasks();
+  });
+  $('list').addEventListener('change',async e=>{
+    const id=e.target.dataset.status;if(!id)return;
+    const {error}=await client.from('office_tasks').update({status:e.target.value,updated_at:new Date().toISOString()}).eq('id',id);
+    if(error){message('taskMessage','Gagal memperbarui status: '+error.message);await loadTasks();return;}
+    message('taskMessage','Status tugas diperbarui.');await loadTasks();
+  });
+  $('list').addEventListener('click',async e=>{
+    const button=e.target.closest('[data-delete]');if(!button)return;
+    if(!confirm('Hapus tugas ini?'))return;
+    const {error}=await client.from('office_tasks').delete().eq('id',button.dataset.delete);
+    if(error){message('taskMessage','Gagal menghapus tugas: '+error.message);return;}
+    message('taskMessage','Tugas dihapus.');await loadTasks();
+  });
+  $('refreshButton').addEventListener('click',loadTasks);
+  $('logoutButton').addEventListener('click',async()=>{await client.auth.signOut();tasks=[];render();signedIn(null);message('loginMessage','Anda telah keluar.');});
+  client.auth.getSession().then(({data,error})=>{
+    if(error){message('loginMessage',error.message);return;}
+    const user=data.session?.user||null;signedIn(user);if(user)loadTasks();
+  });
+})();
 </script></body></html>
