@@ -22,17 +22,17 @@ footer{text-align:center;color:#8297b0;font-size:11px;padding:0 16px 18px}
 </style>
 </head>
 <body>
-<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · 3D Prototype</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn primary" id="toggle">Pause agents</button><a class="btn" href="davy-ai-task-center.html" style="text-decoration:none">Task Center</a></div></header>
+<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · Live Task Operations</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn primary" id="toggle">Pause agents</button><a class="btn" href="davy-ai-task-center.html" style="text-decoration:none">Task Center</a></div></header>
 <main>
 <section class="scene-wrap"><div class="scene-top"><span class="pill">🏢 Kantor Digital Davy AI</span><span class="pill" id="clock">Office simulation · active</span></div><div id="scene"></div><div class="hint">Drag untuk memutar · scroll untuk zoom · klik agent untuk melihat peran</div></section>
 <aside class="sidebar">
 <section class="panel"><h2>Office overview</h2><div class="stats"><div class="stat"><strong id="agentCount">6</strong><span>AI team members</span></div><div class="stat"><strong id="taskCount">4</strong><span>Active tasks</span></div><div class="stat"><strong>1</strong><span>Human operator</span></div><div class="stat"><strong id="state">RUN</strong><span>Simulation status</span></div></div></section>
 <section class="panel"><h2>AI Employees</h2><div id="agents"></div></section>
 <section class="panel"><h2>Task Center</h2><div id="tasks"></div></section>
-<div class="notice">Demo 3D: pergerakan dan status karyawan masih simulasi. AI model, penyimpanan Supabase, serta tugas nyata perlu dihubungkan pada tahap integrasi berikutnya.</div>
+<div class="notice">Karakter 3D tetap visualisasi. Status dan daftar tugas dibaca dari Supabase setelah pengguna login. Gerakan avatar bukan bukti AI sedang bekerja; status WORKING hanya mengikuti execution_status pada database.</div>
 </aside>
 </main>
-<footer>Davy AI Office · Prototype 0.1 · Dibuat untuk pengembangan kantor AI virtual</footer>
+<footer>Davy AI Office · 3D Live Task View</footer>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
@@ -80,8 +80,57 @@ positions.forEach((p,i)=>{
 box(2.6,.18,1.2,wood,0,.75,2.8);for(const x of [-1,1])for(const z of [2.4,3.2])box(.15,.7,.15,dark,x,.35,z);
 for(let i=0;i<4;i++){const chair=box(.55,.5,.5,blue,-1.9+i*1.25,0,2.8);chair.position.y=.35}
 const taskData=[['Rapikan data Kantor Davy AI','AI Secretary · Administrasi'],['Promosi buku Game Theory','AI Marketing · Pemasaran'],['Rekap penjualan buku','AI Sales · Penjualan'],['Analisis laporan mingguan','AI Data Analyst · Analisis']];
-document.querySelector('#agents').innerHTML=roles.map((r,i)=>'<div class="agent"><div class="avatar">'+r[1]+'</div><div class="agent-info"><b>'+r[0]+'</b><small>'+r[2]+'</small></div><span class="status">READY</span></div>').join('');
-document.querySelector('#tasks').innerHTML=taskData.map((t,i)=>'<div class="task">◉ '+t[0]+'<small>'+t[1]+'</small><div class="progress"><i style="width:'+(25+i*17)+'%"></i></div></div>').join('');
+const SUPABASE_URL='https://mfdbaavnikrdqalqqwgj.supabase.co';
+const SUPABASE_KEY='sb_publishable_trIKLSK3hkLrqMDaL25U0A_SuWkO9Yc';
+const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const agentEl=document.querySelector('#agents'),taskEl=document.querySelector('#tasks'),noticeEl=document.querySelector('.notice');
+const officeAgents=roles.map((r,i)=>({name:r[0],emoji:r[1],role:r[2],color:r[3],tasks:[]}));
+let officeTasks=[],officeClient=null,officeChannel=null,officeUser=null;
+function agentKey(name){const s=String(name||'').toLowerCase();if(s.includes('secret')||s.includes('admin'))return 1;if(s.includes('market'))return 2;if(s.includes('sales'))return 3;if(s.includes('research'))return 4;if(s.includes('data')||s.includes('analytic'))return 5;return 0}
+function statusLabel(t){const s=String(t.execution_status||'').toLowerCase(),q=String(t.status||'').toLowerCase();if(/running|processing|menjalankan|berjalan/.test(s))return 'WORKING';if(/selesai|completed|done/.test(q)||/selesai|completed/.test(s))return 'DONE';if(/gagal|failed|error/.test(s))return 'ERROR';return 'READY'}
+function renderAgents(){
+ agentEl.innerHTML=officeAgents.map((a,i)=>{const assigned=officeTasks.filter(t=>agentKey(t.agent)===i),working=assigned.some(t=>statusLabel(t)==='WORKING'),done=assigned.filter(t=>statusLabel(t)==='DONE').length;const state=working?'WORKING':assigned.length?'ASSIGNED':'IDLE';return '<button class="agent office-agent" data-agent="'+i+'" style="width:100%;text-align:left;color:inherit;background:transparent;border:0;cursor:pointer"><div class="avatar">'+a.emoji+'</div><div class="agent-info"><b>'+escapeHtml(a.name)+'</b><small>'+escapeHtml(a.role)+' · '+assigned.length+' tugas · '+done+' selesai</small></div><span class="status">'+state+'</span></button>'}).join('');
+}
+function renderTasks(){
+ const recent=officeTasks.slice(0,7);
+ taskEl.innerHTML=recent.length?recent.map(t=>'<div class="task"><b>'+escapeHtml(t.title)+'</b><small>'+escapeHtml(t.agent)+' · '+escapeHtml(t.status||'Baru')+'</small><small>AI: '+escapeHtml(t.execution_status||'Belum dijalankan')+'</small>'+(t.execution_result?'<details><summary>Lihat hasil AI</summary><p>'+escapeHtml(t.execution_result)+'</p></details>':'')+'</div>').join(''):'<p class="muted">Belum ada tugas yang dapat ditampilkan.</p>';
+ document.querySelector('#taskCount').textContent=String(officeTasks.filter(t=>statusLabel(t)!=='DONE').length);
+ document.querySelector('#agentCount').textContent=String(officeAgents.length);
+}
+function renderOffice(){
+ renderAgents();renderTasks();
+ document.querySelectorAll('.office-agent').forEach(b=>b.addEventListener('click',()=>{const a=officeAgents[Number(b.dataset.agent)];const assigned=officeTasks.filter(t=>agentKey(t.agent)===Number(b.dataset.agent));const detail=assigned.length?assigned.map(t=>'• '+t.title+' ['+(t.execution_status||'Belum dijalankan')+']').join('\n'):'Belum ada tugas yang ditugaskan.';noticeEl.textContent=a.name+' — '+a.role+'\n'+detail; }));
+}
+async function connectOffice(){
+ try{
+  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  officeClient=createClient(SUPABASE_URL,SUPABASE_KEY);
+  const {data:{session}}=await officeClient.auth.getSession();officeUser=session?.user||null;
+  if(!officeUser){
+   noticeEl.textContent='Belum login. Silakan masuk melalui Davy AI Task Center. Setelah login, buka kembali Office 3D agar daftar tugas pribadi dapat dimuat.';
+   document.querySelector('#state').textContent='LOGIN';
+   return;
+  }
+  document.querySelector('#state').textContent='LIVE';
+  noticeEl.textContent='Terhubung ke Supabase sebagai '+(officeUser.email||'pengguna terautentikasi')+'. Status tugas mengikuti data office_tasks.';
+  await loadOfficeTasks();
+  officeChannel=officeClient.channel('office-3d-task-updates').on('postgres_changes',{event:'*',schema:'public',table:'office_tasks'},()=>loadOfficeTasks()).subscribe();
+ }catch(error){
+  document.querySelector('#state').textContent='OFFLINE';
+  noticeEl.textContent='Koneksi Office 3D gagal: '+(error.message||'Periksa koneksi, autentikasi, dan kebijakan RLS Supabase.');
+ }
+}
+async function loadOfficeTasks(){
+ if(!officeClient||!officeUser)return;
+ const {data,error}=await officeClient.from('office_tasks').select('id,title,agent,status,notes,created_at,execution_status,execution_result,executed_at').order('created_at',{ascending:false}).limit(100);
+ if(error){noticeEl.textContent='Tidak dapat membaca office_tasks: '+error.message;return;}
+ officeTasks=data||[];renderOffice();
+}
+document.querySelector('#taskCount').textContent='—';
+document.querySelector('#agentCount').textContent=String(roles.length);
+renderOffice();
+connectOffice();
+document.querySelector('#toggle').textContent='Pause animation';
 let running=true;document.querySelector('#toggle').onclick=()=>{running=!running;document.querySelector('#toggle').textContent=running?'Pause agents':'Resume agents';document.querySelector('#state').textContent=running?'RUN':'PAUSE';document.querySelector('#clock').textContent=running?'Office simulation · active':'Office simulation · paused'};
 document.querySelector('#reset').onclick=()=>{camera.position.set(13,15,18);controls.target.set(0,0,0);controls.update()};
 const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();renderer.domElement.addEventListener('click',e=>{const r=renderer.domElement.getBoundingClientRect();mouse.x=((e.clientX-r.left)/r.width)*2-1;mouse.y=-((e.clientY-r.top)/r.height)*2+1;raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects(people,true);if(hits.length){let o=hits[0].object;while(o.parent&&!o.userData.index&&o.parent!==scene)o=o.parent;const ix=o.userData.index;if(ix!==undefined)alert(roles[ix][0]+'\nDivisi: '+roles[ix][2]+'\nStatus: Demo / simulasi')}})
