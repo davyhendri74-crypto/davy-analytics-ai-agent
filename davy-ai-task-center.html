@@ -99,13 +99,26 @@
     if(runButton){
       const id=runButton.dataset.run;
       runButton.disabled=true;runButton.textContent='Menjalankan...';
-      message('taskMessage','Meminta AI mengerjakan tugas...');
-      const {data,error}=await client.functions.invoke('run-office-task',{body:{task_id:id}});
-      runButton.disabled=false;runButton.textContent='Jalankan AI';
-      if(error){message('taskMessage','Eksekusi belum berhasil: '+(error.message||'Function belum siap. Pastikan migration dan Edge Function sudah ter-deploy serta OPENAI_API_KEY sudah diset di Supabase Secrets.'));return;}
-      if(data?.error){message('taskMessage','Eksekusi gagal: '+data.error);return;}
-      message('taskMessage','AI selesai mengerjakan tugas. Hasil tersimpan di daftar tugas.');
-      await loadTasks();return;
+      message('taskMessage','Meminta AI mengerjakan tugas. Jangan tutup halaman sampai proses selesai...');
+      try{
+        const {data,error}=await client.functions.invoke('run-office-task',{body:{task_id:id}});
+        if(error){
+          message('taskMessage','Eksekusi belum berhasil: '+(error.message||'Periksa deployment Edge Function, migration, dan konfigurasi OPENAI_API_KEY.'));
+          await loadTasks();return;
+        }
+        if(data?.error){
+          message('taskMessage','Eksekusi gagal: '+data.error);
+          await loadTasks();return;
+        }
+        message('taskMessage','AI selesai mengerjakan tugas. Hasil tersimpan di Supabase.');
+        await loadTasks();
+      }catch(error){
+        message('taskMessage','Koneksi terputus atau respons tidak terbaca: '+(error.message||'Silakan muat ulang daftar tugas.'));
+        await loadTasks();
+      }finally{
+        runButton.disabled=false;runButton.textContent='Jalankan AI';
+      }
+      return;
     }
     const button=e.target.closest('[data-delete]');if(!button)return;
     if(!confirm('Hapus tugas ini?'))return;
