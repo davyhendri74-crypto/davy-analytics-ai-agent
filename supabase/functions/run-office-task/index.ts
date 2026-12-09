@@ -14,6 +14,38 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { error: "POST only" });
 
+  let admin: ReturnType<typeof createClient> | null = null;
+  let task: {
+    id: string;
+    user_id: string;
+    title: string;
+    agent: string;
+    notes: string | null;
+    execution_status: string;
+    execution_attempt: number;
+    approval_required: boolean;
+    approval_status: string;
+  } | null = null;
+
+  const logActivity = async (
+    event_type: string,
+    event_status: string,
+    message: string,
+    details: Record<string, unknown> = {},
+  ) => {
+    if (!admin || !task) return;
+    const { error } = await admin.from("office_activity_logs").insert({
+      user_id: task.user_id,
+      task_id: task.id,
+      agent: task.agent || "Davy AI Manager",
+      event_type,
+      event_status,
+      message,
+      details,
+    });
+    if (error) console.error("Activity log insert failed:", error.message);
+  };
+
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) return reply(401, { error: "Login required" });
@@ -22,12 +54,13 @@ Deno.serve(async (req: Request) => {
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const openAiKey = Deno.env.get("OPENAI_API_KEY");
+
     if (!supabaseUrl || !anonKey || !serviceKey)
       return reply(500, { error: "Supabase function secrets are incomplete" });
     if (!openAiKey)
       return reply(503, { error: "OPENAI_API_KEY secret has not been configured" });
 
-    // Verify the caller's Supabase session before using the service-role client.
+    // Verify the caller's session before using the service-role client.
     const userClient = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authHeader } },
       auth: { persistSession: false, autoRefreshToken: false },
@@ -35,45 +68,94 @@ Deno.serve(async (req: Request) => {
     const { data: userData, error: userError } = await userClient.auth.getUser();
     if (userError || !userData.user) return reply(401, { error: "Invalid session" });
 
-    const { task_id } = await req.json();
-    if (typeof task_id !== "string" || !task_id.trim())
+    let body: { task_id?: unknown };
+    try {
+      body = await req.json();
+    } catch {
+      return reply(400, { error: "Request body must be valid JSON" });
+    }
+    const taskId = body?.task_id;
+    if (typeof taskId !== "string" || !taskId.trim())
       return reply(400, { error: "task_id is required" });
 
-    const admin = createClient(supabaseUrl, serviceKey, {
+    admin = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data: task, error: readError } = await admin
+
+    const { data: loadedTask, error: readError } = await admin
       .from("office_tasks")
-      .select("id,user_id,title,agent,notes,execution_status")
-      .eq("id", task_id)
+      .select("id,user_id,title,agent,notes,execution_status,execution_attempt,approval_required,approval_status")
+      .eq("id", taskId)
       .eq("user_id", userData.user.id)
       .maybeSingle();
 
     if (readError) return reply(500, { error: readError.message });
-    if (!task) return reply(404, { error: "Task not found for this user" });
+    if (!loadedTask) return reply(404, { error: "Task not found for this user" });
+    task = loadedTask;
 
-    const { error: startError } = await admin.from("office_tasks").update({
-      execution_status: "Berjalan",
-      execution_result: "",
-      executed_at: null,
-      updated_at: new Date().toISOString(),
-    }).eq("id", task.id).eq("user_id", userData.user.id);
-    if (startError) return reply(500, { error: startError.message });
+    // Human approval is mandatory when the task is flagged as requiring it.
+    if (task.approval_required && task.approval_status !== "approved") {
+      await logActivity(
+        "approval_blocked",
+        "pending",
+        "Eksekusi ditahan: menunggu persetujuan manusia.",
+        { approval_status: task.approval_status },
+      );
+      return reply(409, {
+        error: "Human approval required before execution",
+        approval_status: task.approval_status,
+      });
+    }
+
+    // Atomic claim: only one request can move a task into Berjalan.
+    const now = new Date().toISOString();
+    const { data: claimedTask, error: claimError } = await admin
+      .from("office_tasks")
+      .update({
+        execution_status: "Berjalan",
+        execution_result: "",
+        executed_at: null,
+        accepted_at: now,
+        completed_at: null,
+        error_message: "",
+        execution_attempt: (task.execution_attempt || 0) + 1,
+        updated_at: now,
+      })
+      .eq("id", task.id)
+      .eq("user_id", userData.user.id)
+      .neq("execution_status", "Berjalan")
+      .select("id")
+      .maybeSingle();
+
+    if (claimError) return reply(500, { error: claimError.message });
+    if (!claimedTask) {
+      await logActivity(
+        "task_execution_conflict",
+        "warning",
+        "Tugas tidak dijalankan karena sedang diproses oleh permintaan lain.",
+      );
+      return reply(409, { error: "Task is already running or was claimed by another request" });
+    }
+
+    await logActivity("task_accepted", "info", "Agen menerima tugas.", {
+      execution_attempt: (task.execution_attempt || 0) + 1,
+    });
+    await logActivity("task_started", "info", "Agen mulai mengerjakan tugas.");
 
     const prompt = [
       "Anda adalah agen AI yang membantu menyelesaikan tugas administratif dan intelektual.",
       "Kerjakan tugas sebagai respons teks saja. Jangan mengklaim melakukan tindakan eksternal seperti mengirim email, mengubah file, atau mengakses akun jika tidak tersedia tool untuk itu.",
-      "Jika informasi tidak cukup, jelaskan asumsi dan berikan hasil/ langkah yang dapat dilakukan.",
+      "Jika informasi tidak cukup, jelaskan asumsi dan berikan hasil atau langkah yang dapat dilakukan.",
       "Nama agen: " + task.agent,
       "Judul tugas: " + task.title,
       "Instruksi/catatan: " + (task.notes || "(tidak ada catatan)"),
-      "Berikan hasil kerja yang konkret, terstruktur, dan dalam bahasa Indonesia."
+      "Berikan hasil kerja yang konkret, terstruktur, dan dalam bahasa Indonesia.",
     ].join("\n\n");
 
     const aiResponse = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + openAiKey,
+        Authorization: "Bearer " + openAiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -86,32 +168,65 @@ Deno.serve(async (req: Request) => {
     const aiData = await aiResponse.json();
     if (!aiResponse.ok) {
       const detail = aiData?.error?.message || "AI provider request failed";
+      const failedAt = new Date().toISOString();
       await admin.from("office_tasks").update({
         execution_status: "Gagal",
-        execution_result: detail,
-        updated_at: new Date().toISOString(),
+        execution_result: detail.slice(0, 20000),
+        error_message: detail.slice(0, 4000),
+        completed_at: failedAt,
+        updated_at: failedAt,
       }).eq("id", task.id).eq("user_id", userData.user.id);
+      await logActivity("task_failed", "error", "Eksekusi AI gagal.", {
+        error: detail.slice(0, 1000),
+      });
       return reply(502, { error: detail });
     }
 
     let output = aiData.output_text || "";
     if (!output && Array.isArray(aiData.output)) {
       output = aiData.output.flatMap((item: any) =>
-        Array.isArray(item.content) ? item.content.map((c: any) => c.text || "") : []
+        Array.isArray(item.content)
+          ? item.content.map((part: any) => part.text || "")
+          : []
       ).filter(Boolean).join("\n");
     }
     if (!output) output = "Agen selesai, tetapi tidak menghasilkan teks keluaran.";
 
+    const finishedAt = new Date().toISOString();
     const { error: finishError } = await admin.from("office_tasks").update({
       execution_status: "Selesai",
       execution_result: output.slice(0, 20000),
-      executed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      error_message: "",
+      executed_at: finishedAt,
+      completed_at: finishedAt,
+      updated_at: finishedAt,
     }).eq("id", task.id).eq("user_id", userData.user.id);
 
-    if (finishError) return reply(500, { error: finishError.message });
+    if (finishError) {
+      await logActivity("task_failed", "error", "Hasil AI dibuat tetapi gagal disimpan ke database.", {
+        error: finishError.message,
+      });
+      return reply(500, { error: "AI result could not be saved", detail: finishError.message });
+    }
+
+    await logActivity("task_completed", "success", "Tugas selesai dan hasil tersimpan.", {
+      result_length: output.length,
+    });
     return reply(200, { success: true, task_id: task.id, result: output });
   } catch (error) {
-    return reply(500, { error: error instanceof Error ? error.message : "Unexpected error" });
+    const detail = error instanceof Error ? error.message : "Unexpected error";
+    if (admin && task) {
+      const failedAt = new Date().toISOString();
+      await admin.from("office_tasks").update({
+        execution_status: "Gagal",
+        error_message: detail.slice(0, 4000),
+        completed_at: failedAt,
+        updated_at: failedAt,
+      }).eq("id", task.id).eq("user_id", task.user_id);
+      await logActivity("task_failed", "error", "Eksekusi tugas mengalami kesalahan.", {
+        error: detail.slice(0, 1000),
+      });
+    }
+    return reply(500, { error: detail });
   }
 });
