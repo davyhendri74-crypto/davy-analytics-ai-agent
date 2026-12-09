@@ -79,7 +79,6 @@ positions.forEach((p,i)=>{
  // waiting / collaboration table
 box(2.6,.18,1.2,wood,0,.75,2.8);for(const x of [-1,1])for(const z of [2.4,3.2])box(.15,.7,.15,dark,x,.35,z);
 for(let i=0;i<4;i++){const chair=box(.55,.5,.5,blue,-1.9+i*1.25,0,2.8);chair.position.y=.35}
-const taskData=[['Rapikan data Kantor Davy AI','AI Secretary · Administrasi'],['Promosi buku Game Theory','AI Marketing · Pemasaran'],['Rekap penjualan buku','AI Sales · Penjualan'],['Analisis laporan mingguan','AI Data Analyst · Analisis']];
 const SUPABASE_URL='https://mfdbaavnikrdqalqqwgj.supabase.co';
 const SUPABASE_KEY='sb_publishable_trIKLSK3hkLrqMDaL25U0A_SuWkO9Yc';
 const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
