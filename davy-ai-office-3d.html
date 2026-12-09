@@ -22,7 +22,7 @@ footer{text-align:center;color:#8297b0;font-size:11px;padding:0 16px 18px}
 </style>
 </head>
 <body>
-<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · Live Task Operations</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn primary" id="toggle">Pause agents</button><a class="btn" href="davy-ai-task-center.html" style="text-decoration:none">Task Center</a></div></header>
+<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · Live Task Operations</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn" id="refreshOffice">Refresh data</button><button class="btn primary" id="toggle">Pause animation</button><a class="btn" href="davy-ai-task-center.html" style="text-decoration:none">Task Center</a></div></header>
 <main>
 <section class="scene-wrap"><div class="scene-top"><span class="pill">🏢 Kantor Digital Davy AI</span><span class="pill" id="clock">Office simulation · active</span></div><div id="scene"></div><div class="hint">Drag untuk memutar · scroll untuk zoom · klik agent untuk melihat peran</div></section>
 <aside class="sidebar">
@@ -86,7 +86,7 @@ const agentEl=document.querySelector('#agents'),taskEl=document.querySelector('#
 const officeAgents=roles.map((r,i)=>({name:r[0],emoji:r[1],role:r[2],color:r[3],tasks:[]}));
 let officeTasks=[],officeClient=null,officeChannel=null,officeUser=null;
 function agentKey(name){const s=String(name||'').toLowerCase();if(s.includes('secret')||s.includes('admin'))return 1;if(s.includes('market'))return 2;if(s.includes('sales'))return 3;if(s.includes('research'))return 4;if(s.includes('data')||s.includes('analytic'))return 5;return 0}
-function statusLabel(t){const s=String(t.execution_status||'').toLowerCase(),q=String(t.status||'').toLowerCase();if(/running|processing|menjalankan|berjalan/.test(s))return 'WORKING';if(/selesai|completed|done/.test(q)||/selesai|completed/.test(s))return 'DONE';if(/gagal|failed|error/.test(s))return 'ERROR';return 'READY'}
+function statusLabel(t){const s=String(t.execution_status||'').toLowerCase(),q=String(t.status||'').toLowerCase(),a=String(t.approval_status||'').toLowerCase();if(a==='pending')return 'WAITING APPROVAL';if(/running|processing|menjalankan|berjalan/.test(s))return 'WORKING';if(/gagal|failed|error/.test(s))return 'ERROR';if(/selesai|completed|done/.test(q)||/selesai|completed/.test(s))return 'DONE';if(/accepted|diterima/.test(s))return 'ACCEPTED';return 'READY'}
 function renderAgents(){
  agentEl.innerHTML=officeAgents.map((a,i)=>{const assigned=officeTasks.filter(t=>agentKey(t.agent)===i),working=assigned.some(t=>statusLabel(t)==='WORKING'),done=assigned.filter(t=>statusLabel(t)==='DONE').length;const state=working?'WORKING':assigned.length?'ASSIGNED':'IDLE';return '<button class="agent office-agent" data-agent="'+i+'" style="width:100%;text-align:left;color:inherit;background:transparent;border:0;cursor:pointer"><div class="avatar">'+a.emoji+'</div><div class="agent-info"><b>'+escapeHtml(a.name)+'</b><small>'+escapeHtml(a.role)+' · '+assigned.length+' tugas · '+done+' selesai</small></div><span class="status">'+state+'</span></button>'}).join('');
 }
@@ -121,7 +121,7 @@ async function connectOffice(){
 }
 async function loadOfficeTasks(){
  if(!officeClient||!officeUser)return;
- const {data,error}=await officeClient.from('office_tasks').select('id,title,agent,status,notes,created_at,execution_status,execution_result,executed_at').order('created_at',{ascending:false}).limit(100);
+ const {data,error}=await officeClient.from('office_tasks').select('id,title,agent,status,notes,created_at,execution_status,execution_result,executed_at,approval_status,priority,error_message').order('created_at',{ascending:false}).limit(100);
  if(error){noticeEl.textContent='Tidak dapat membaca office_tasks: '+error.message;return;}
  officeTasks=data||[];renderOffice();
 }
@@ -130,10 +130,12 @@ document.querySelector('#agentCount').textContent=String(roles.length);
 renderOffice();
 connectOffice();
 document.querySelector('#toggle').textContent='Pause animation';
-let running=true;document.querySelector('#toggle').onclick=()=>{running=!running;document.querySelector('#toggle').textContent=running?'Pause agents':'Resume agents';document.querySelector('#state').textContent=running?'RUN':'PAUSE';document.querySelector('#clock').textContent=running?'Office simulation · active':'Office simulation · paused'};
+let animationEnabled=true;document.querySelector('#toggle').onclick=()=>{animationEnabled=!animationEnabled;document.querySelector('#toggle').textContent=animationEnabled?'Pause animation':'Resume animation';document.querySelector('#clock').textContent=animationEnabled?'Avatar animation enabled':'Avatar animation paused'};
+document.querySelector('#refreshOffice').onclick=()=>loadOfficeTasks();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadOfficeTasks()});
 document.querySelector('#reset').onclick=()=>{camera.position.set(13,15,18);controls.target.set(0,0,0);controls.update()};
 const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();renderer.domElement.addEventListener('click',e=>{const r=renderer.domElement.getBoundingClientRect();mouse.x=((e.clientX-r.left)/r.width)*2-1;mouse.y=-((e.clientY-r.top)/r.height)*2+1;raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects(people,true);if(hits.length){let o=hits[0].object;while(o.parent&&!o.userData.index&&o.parent!==scene)o=o.parent;const ix=o.userData.index;if(ix!==undefined)alert(roles[ix][0]+'\nDivisi: '+roles[ix][2]+'\nStatus: Demo / simulasi')}})
 function resize(){const w=container.clientWidth,h=container.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h)}window.addEventListener('resize',resize);
-const clock=new THREE.Clock();function animate(){requestAnimationFrame(animate);const t=clock.getElapsedTime();if(running)people.forEach((p,i)=>{p.position.x=p.userData.home.x+Math.sin(t*.45+p.userData.phase)*.13;p.position.z=p.userData.home.z+Math.cos(t*.38+p.userData.phase)*.09;p.rotation.y=Math.sin(t*.3+i)*.08});controls.update();renderer.render(scene,camera)}animate();
+const clock=new THREE.Clock();function animate(){requestAnimationFrame(animate);const t=clock.getElapsedTime();people.forEach((p,i)=>{const assigned=officeTasks.filter(task=>agentKey(task.agent)===i);const state=assigned.some(task=>statusLabel(task)==='WORKING')?'WORKING':assigned.some(task=>statusLabel(task)==='WAITING APPROVAL')?'WAITING APPROVAL':assigned.some(task=>statusLabel(task)==='ERROR')?'ERROR':assigned.some(task=>statusLabel(task)==='ACCEPTED')?'ACCEPTED':assigned.some(task=>statusLabel(task)==='DONE')?'DONE':'IDLE';p.userData.state=state;if(animationEnabled){p.position.x=p.userData.home.x;p.position.z=p.userData.home.z;p.position.y=state==='WORKING'?0.035+Math.abs(Math.sin(t*5+i))*.035:state==='WAITING APPROVAL'?0.012*Math.sin(t*1.2+i):0;p.rotation.y=state==='WORKING'?Math.sin(t*2+i)*.035:state==='ERROR'?-.12:state==='DONE'?.08:0;}else{p.position.x=p.userData.home.x;p.position.z=p.userData.home.z;p.position.y=0;p.rotation.y=0;}const body=p.children[0];if(body){const colors={WORKING:'#38bfa7','WAITING APPROVAL':'#e8b64e',ERROR:'#ef6464',ACCEPTED:'#60a5fa',DONE:'#9b83e8',IDLE:'#64748b'};body.material.color.set(colors[state]||'#64748b');}});controls.update();renderer.render(scene,camera)}animate();
 </script>
 </body></html>
