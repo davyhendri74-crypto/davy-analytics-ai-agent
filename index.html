@@ -1055,7 +1055,7 @@ el('researchClear').addEventListener('click',()=>{
 el('researchExport').addEventListener('click',()=>{
  const key=el('activeAgent').value,cfg=AGENT_CONFIG[key],history=conversationHistory[key]||[];
  if(!history.length){el('researchStatus').textContent='Belum ada percakapan untuk diekspor.';return;}
- const content=['DAVY AI WORKSPACE',cfg.name,'Diekspor: '+new Date().toLocaleString('id-ID'),'',''].concat(history.map(m=>(m.role==='user'?'PENGGUNA':cfg.name.toUpperCase())+'\\n'+m.content)).join('\\n\\n');
+ const content=['DAVY AI WORKSPACE',cfg.name,'Diekspor: '+new Date().toLocaleString('id-ID'),'',''].concat(history.map(m=>(m.role==='user'?'PENGGUNA':cfg.name.toUpperCase())+'\n'+m.content)).join('\n\n');
  const blob=new Blob([content],{type:'text/plain;charset=utf-8'});
  const url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='davy-ai-'+key+'-'+new Date().toISOString().slice(0,10)+'.txt';
