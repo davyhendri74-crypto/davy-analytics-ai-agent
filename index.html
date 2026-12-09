@@ -628,12 +628,14 @@
 <div class="research-actions">
 <button id="researchSend" class="btn primary" type="button">Kirim ke agen AI</button>
 <button id="researchClear" class="btn secondary" type="button">Mulai percakapan baru</button>
+<button id="researchExport" class="btn secondary" type="button">Ekspor percakapan</button>
 </div>
 
 <div class="agent-note">
 <strong>Catatan kemampuan:</strong> AI Worker menerima pilihan agen dan instruksi kerja khusus untuk mengarahkan jawaban. Agen tidak otomatis membaca file, data transaksi lokal, Stata di komputer, rekening bank, atau akun media sosial. Sertakan data yang ingin dianalisis. Human Approval memberi rekomendasi pemeriksaan, bukan mengeksekusi pembayaran atau publikasi.
 </div>
 
+<div class="agent-note">Riwayat percakapan disimpan secara lokal di browser/perangkat ini. Gunakan Ekspor Percakapan untuk membuat salinan. Riwayat tidak otomatis tersinkron ke perangkat lain.</div>
 <div id="researchStatus" class="research-status" role="status" aria-live="polite">Research Agent siap berdiskusi.</div>
 <div id="conversationThread" class="chat-thread" aria-live="polite">
   <div class="chat-message assistant">
@@ -854,6 +856,38 @@ const AGENT_CONFIG={
 };
 
 const conversationHistory={research:[],business:[],marketing:[],analytics:[],revenue:[],approval:[]};
+const CONVERSATION_STORAGE_KEY='davy-ai-workspace-history-v1';
+function persistConversations(){
+ try{
+  const snapshot={version:1,savedAt:new Date().toISOString(),agents:{}};
+  Object.keys(conversationHistory).forEach(key=>{
+   snapshot.agents[key]=(conversationHistory[key]||[]).slice(-40).map(m=>({
+    role:m.role==='user'?'user':'assistant',
+    content:String(m.content||'').slice(0,12000),
+    meta:String(m.meta||'').slice(0,120)
+   }));
+  });
+  localStorage.setItem(CONVERSATION_STORAGE_KEY,JSON.stringify(snapshot));
+  const status=el('researchStatus');if(status)status.dataset.saved='1';
+ }catch(error){
+  const status=el('researchStatus');if(status)status.textContent='Riwayat tidak dapat disimpan di browser ini. Anda masih dapat mengekspor percakapan.';
+ }
+}
+function restoreConversations(){
+ try{
+  const raw=localStorage.getItem(CONVERSATION_STORAGE_KEY);if(!raw)return;
+  const saved=JSON.parse(raw);if(saved?.version!==1||!saved.agents)return;
+  Object.keys(conversationHistory).forEach(key=>{
+   const items=Array.isArray(saved.agents[key])?saved.agents[key]:[];
+   conversationHistory[key]=items.slice(-40).filter(m=>m&&typeof m.content==='string'&&(m.role==='user'||m.role==='assistant')).map(m=>({
+    role:m.role,content:m.content.slice(0,12000),meta:String(m.meta||'').slice(0,120)
+   }));
+  });
+ }catch(error){
+  try{localStorage.removeItem(CONVERSATION_STORAGE_KEY)}catch(_){}
+ }
+}
+restoreConversations();
 
 function appendChatMessage(role,content,pending=false,meta=''){
  const thread=el('conversationThread');
@@ -962,6 +996,7 @@ el('researchSend').addEventListener('click',async()=>{
  const payload=buildAgentPrompt(agentKey,question);
 
  history.push({role:'user',content:question});
+ persistConversations();
  appendChatMessage('user',question);
  const waiting=appendChatMessage('assistant','Saya sedang menelaah konteks dan menyusun jawaban…',true);
 
@@ -985,6 +1020,7 @@ el('researchSend').addEventListener('click',async()=>{
   waiting.body.textContent=data.answer;
   waiting.box.classList.remove('pending');
   history.push({role:'assistant',content:data.answer,meta:data.model||''});
+  persistConversations();
 
   // Keep recent context manageable for the next turn in this page session.
   if(history.length>12)history.splice(0,history.length-12);
@@ -997,6 +1033,7 @@ el('researchSend').addEventListener('click',async()=>{
   waiting.box.classList.add('error');
   // Remove the unanswered user turn from retained conversation context.
   history.pop();
+  persistConversations();
   status.textContent='Permintaan belum selesai. Periksa koneksi lalu coba kembali.';
  }finally{
   button.disabled=false;
@@ -1009,10 +1046,23 @@ el('researchSend').addEventListener('click',async()=>{
 el('researchClear').addEventListener('click',()=>{
  const key=el('activeAgent').value;
  conversationHistory[key]=[];
+ persistConversations();
  el('researchQuestion').value='';
  renderConversation(key);
  el('researchStatus').textContent='Percakapan '+AGENT_CONFIG[key].name+' telah dimulai ulang.';
 });
+
+el('researchExport').addEventListener('click',()=>{
+ const key=el('activeAgent').value,cfg=AGENT_CONFIG[key],history=conversationHistory[key]||[];
+ if(!history.length){el('researchStatus').textContent='Belum ada percakapan untuk diekspor.';return;}
+ const content=['DAVY AI WORKSPACE',cfg.name,'Diekspor: '+new Date().toLocaleString('id-ID'),'',''].concat(history.map(m=>(m.role==='user'?'PENGGUNA':cfg.name.toUpperCase())+'\\n'+m.content)).join('\\n\\n');
+ const blob=new Blob([content],{type:'text/plain;charset=utf-8'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='davy-ai-'+key+'-'+new Date().toISOString().slice(0,10)+'.txt';
+ document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);
+ el('researchStatus').textContent='Percakapan berhasil disiapkan sebagai file teks.';
+});
+
 
 updateAgentProfile('research');
 renderConversation('research');
