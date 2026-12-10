@@ -153,7 +153,7 @@ Deno.serve(async (req: Request) => {
     ].join("\n\n");
 
     // Gemini API: keep the key server-side in Supabase Secrets.
-    const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+    const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash";
     const aiResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
       {
