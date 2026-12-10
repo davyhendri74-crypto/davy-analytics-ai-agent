@@ -154,26 +154,69 @@ Deno.serve(async (req: Request) => {
 
     // Gemini API: keep the key server-side in Supabase Secrets.
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash";
-    const aiResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{
-              text: "Anda adalah agen AI yang membantu menyelesaikan tugas administratif dan intelektual. Jangan mengklaim melakukan tindakan eksternal seperti mengirim email, mengubah file, atau mengakses akun jika tidak tersedia tool untuk itu. Jika informasi tidak cukup, jelaskan asumsi dan batasannya. Berikan hasil konkret, terstruktur, dan dalam bahasa Indonesia.",
-            }],
-          },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.4, maxOutputTokens: 1200 },
-        }),
+    // Retry transient Gemini overload/rate-limit/server errors with bounded backoff.
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    const requestBody = JSON.stringify({
+      systemInstruction: {
+        parts: [{
+          text: "Anda adalah agen AI yang membantu menyelesaikan tugas administratif dan intelektual. Jangan mengklaim melakukan tindakan eksternal seperti mengirim email, mengubah file, atau mengakses akun jika tidak tersedia tool untuk itu. Jika informasi tidak cukup, jelaskan asumsi dan batasannya. Berikan hasil konkret, terstruktur, dan dalam bahasa Indonesia.",
+        }],
       },
-    );
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.4, maxOutputTokens: 1200 },
+    });
 
-    const aiData = await aiResponse.json().catch(() => ({}));
+    let aiResponse: Response | null = null;
+    let aiRaw = "";
+    const retryableStatuses = new Set([429, 500, 502, 503, 504]);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        aiResponse = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: requestBody,
+          signal: AbortSignal.timeout(45000),
+        });
+        aiRaw = await aiResponse.text();
+      } catch (fetchError) {
+        const message = fetchError instanceof Error ? fetchError.message : "Network request failed";
+        console.error("Gemini transport error", JSON.stringify({
+          provider: "gemini",
+          model,
+          attempt,
+          error: message.slice(0, 500),
+        }));
+        if (attempt === 3) throw fetchError;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        continue;
+      }
+
+      if (aiResponse.ok || !retryableStatuses.has(aiResponse.status) || attempt === 3) break;
+      console.warn("Gemini transient response; retrying", JSON.stringify({
+        provider: "gemini",
+        model,
+        attempt,
+        http_status: aiResponse.status,
+      }));
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
+
+    if (!aiResponse) throw new Error("Gemini request did not return an HTTP response");
+
+    let aiData: any = {};
+    try {
+      aiData = aiRaw ? JSON.parse(aiRaw) : {};
+    } catch {
+      aiData = {};
+    }
     if (!aiResponse.ok) {
       const detail = aiData?.error?.message || `Gemini API request failed (HTTP ${aiResponse.status})`;
+      console.error("Gemini API request failed", JSON.stringify({
+        provider: "gemini",
+        model,
+        http_status: aiResponse.status,
+        error: detail.slice(0, 1200),
+      }));
       const failedAt = new Date().toISOString();
       await admin.from("office_tasks").update({
         execution_status: "Gagal",
