@@ -103,18 +103,29 @@
       try{
         const {data,error}=await client.functions.invoke('run-office-task',{body:{task_id:id}});
         if(error){
-          message('taskMessage','Eksekusi belum berhasil: '+(error.message||'Periksa deployment Edge Function, migration, dan konfigurasi OPENAI_API_KEY.'));
-          await loadTasks();return;
+          let detail=error.message||'Edge Function invocation failed';
+          try{
+            const ctx=error.context;
+            if(ctx&&typeof ctx.clone==='function'){
+              const body=await ctx.clone().json();
+              detail=body.error||body.message||JSON.stringify(body);
+            }
+          }catch(_){}
+          await loadTasks();
+          message('taskMessage','EKSEKUSI GAGAL: '+detail+' | Periksa Supabase Edge Function Logs.');
+          return;
         }
         if(data?.error){
-          message('taskMessage','Eksekusi gagal: '+data.error);
-          await loadTasks();return;
+          await loadTasks();
+          message('taskMessage','EKSEKUSI DITOLAK/GAGAL: '+data.error);
+          return;
         }
+        await loadTasks();
         message('taskMessage','AI selesai mengerjakan tugas. Hasil tersimpan di Supabase.');
-        await loadTasks();
       }catch(error){
-        message('taskMessage','Koneksi terputus atau respons tidak terbaca: '+(error.message||'Silakan muat ulang daftar tugas.'));
+        const detail=error.message||'Silakan periksa koneksi dan Edge Function Logs.';
         await loadTasks();
+        message('taskMessage','KESALAHAN KONEKSI/EKSEKUSI: '+detail);
       }finally{
         runButton.disabled=false;runButton.textContent='Jalankan AI';
       }
