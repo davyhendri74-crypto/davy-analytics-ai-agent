@@ -169,7 +169,7 @@ Deno.serve(async (req: Request) => {
     let aiResponse: Response | null = null;
     let aiRaw = "";
     const retryableStatuses = new Set([429, 500, 502, 503, 504]);
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         aiResponse = await fetch(endpoint, {
           method: "POST",
@@ -186,19 +186,38 @@ Deno.serve(async (req: Request) => {
           attempt,
           error: message.slice(0, 500),
         }));
-        if (attempt === 3) throw fetchError;
-        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        if (attempt === 2) throw fetchError;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
         continue;
       }
 
-      if (aiResponse.ok || !retryableStatuses.has(aiResponse.status) || attempt === 3) break;
-      console.warn("Gemini transient response; retrying", JSON.stringify({
+      if (aiResponse.ok || !retryableStatuses.has(aiResponse.status) || attempt === 2) break;
+
+      // Honor Google's explicit retry hint for Free Tier RPM limits.
+      let retryDelayMs = 3000;
+      if (aiResponse.status === 429) {
+        const retryAfterHeader = aiResponse.headers.get("retry-after");
+        const headerSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+        const bodyMatch = aiRaw.match(/retry in ([0-9]+(?:\\.[0-9]+)?)s/i);
+        const bodySeconds = bodyMatch ? Number(bodyMatch[1]) : NaN;
+        const suggestedSeconds = Number.isFinite(headerSeconds)
+          ? headerSeconds
+          : bodySeconds;
+        retryDelayMs = Number.isFinite(suggestedSeconds)
+          ? Math.min(Math.max(suggestedSeconds + 1, 1), 55000) * 1000
+          : 15000;
+      } else {
+        retryDelayMs = 5000;
+      }
+
+      console.warn("Gemini transient response; retrying after backoff", JSON.stringify({
         provider: "gemini",
         model,
         attempt,
         http_status: aiResponse.status,
+        retry_delay_ms: retryDelayMs,
       }));
-      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
 
     if (!aiResponse) throw new Error("Gemini request did not return an HTTP response");
