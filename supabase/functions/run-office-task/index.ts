@@ -53,12 +53,12 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const openAiKey = Deno.env.get("OPENAI_API_KEY");
+    const geminiKey = Deno.env.get("GEMINI_API_KEY");
 
     if (!supabaseUrl || !anonKey || !serviceKey)
       return reply(500, { error: "Supabase function secrets are incomplete" });
-    if (!openAiKey)
-      return reply(503, { error: "OPENAI_API_KEY secret has not been configured" });
+    if (!geminiKey)
+      return reply(503, { error: "GEMINI_API_KEY secret has not been configured" });
 
     // Verify the caller's session before using the service-role client.
     const userClient = createClient(supabaseUrl, anonKey, {
@@ -152,22 +152,28 @@ Deno.serve(async (req: Request) => {
       "Berikan hasil kerja yang konkret, terstruktur, dan dalam bahasa Indonesia.",
     ].join("\n\n");
 
-    const aiResponse = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + openAiKey,
-        "Content-Type": "application/json",
+    // Gemini API: keep the key server-side in Supabase Secrets.
+    const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+    const aiResponse = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{
+              text: "Anda adalah agen AI yang membantu menyelesaikan tugas administratif dan intelektual. Jangan mengklaim melakukan tindakan eksternal seperti mengirim email, mengubah file, atau mengakses akun jika tidak tersedia tool untuk itu. Jika informasi tidak cukup, jelaskan asumsi dan batasannya. Berikan hasil konkret, terstruktur, dan dalam bahasa Indonesia.",
+            }],
+          },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.4, maxOutputTokens: 1200 },
+        }),
       },
-      body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        input: prompt,
-        max_output_tokens: 1200,
-      }),
-    });
+    );
 
-    const aiData = await aiResponse.json();
+    const aiData = await aiResponse.json().catch(() => ({}));
     if (!aiResponse.ok) {
-      const detail = aiData?.error?.message || "AI provider request failed";
+      const detail = aiData?.error?.message || `Gemini API request failed (HTTP ${aiResponse.status})`;
       const failedAt = new Date().toISOString();
       await admin.from("office_tasks").update({
         execution_status: "Gagal",
@@ -176,21 +182,40 @@ Deno.serve(async (req: Request) => {
         completed_at: failedAt,
         updated_at: failedAt,
       }).eq("id", task.id).eq("user_id", userData.user.id);
-      await logActivity("task_failed", "error", "Eksekusi AI gagal.", {
+      await logActivity("task_failed", "error", "Eksekusi Gemini AI gagal.", {
+        provider: "gemini",
+        model,
+        http_status: aiResponse.status,
         error: detail.slice(0, 1000),
       });
-      return reply(502, { error: detail });
+      return reply(502, { error: detail, provider: "gemini", model });
     }
 
-    let output = aiData.output_text || "";
-    if (!output && Array.isArray(aiData.output)) {
-      output = aiData.output.flatMap((item: any) =>
-        Array.isArray(item.content)
-          ? item.content.map((part: any) => part.text || "")
-          : []
-      ).filter(Boolean).join("\n");
+    const output = (aiData?.candidates?.[0]?.content?.parts || [])
+      .map((part: { text?: string }) => part.text || "")
+      .filter(Boolean)
+      .join("\\n")
+      .trim();
+
+    if (!output) {
+      const reason = aiData?.candidates?.[0]?.finishReason || "No text candidate returned";
+      const detail = `Gemini did not return usable text: ${reason}`;
+      const failedAt = new Date().toISOString();
+      await admin.from("office_tasks").update({
+        execution_status: "Gagal",
+        execution_result: detail,
+        error_message: detail,
+        completed_at: failedAt,
+        updated_at: failedAt,
+      }).eq("id", task.id).eq("user_id", userData.user.id);
+      await logActivity("task_failed", "error", "Gemini tidak menghasilkan teks keluaran.", {
+        provider: "gemini",
+        model,
+        finish_reason: reason,
+      });
+      return reply(502, { error: detail, provider: "gemini", model });
     }
-    if (!output) output = "Agen selesai, tetapi tidak menghasilkan teks keluaran.";
+
 
     const finishedAt = new Date().toISOString();
     const { error: finishError } = await admin.from("office_tasks").update({
