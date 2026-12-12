@@ -198,7 +198,7 @@ Deno.serve(async (req: Request) => {
       if (aiResponse.status === 429) {
         const retryAfterHeader = aiResponse.headers.get("retry-after");
         const headerSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
-        const bodyMatch = aiRaw.match(/retry in ([0-9]+(?:\\.[0-9]+)?)s/i);
+        const bodyMatch = aiRaw.match(/retry in ([0-9]+(?:\.[0-9]+)?)s/i);
         const bodySeconds = bodyMatch ? Number(bodyMatch[1]) : NaN;
         const suggestedSeconds = Number.isFinite(headerSeconds)
           ? headerSeconds
