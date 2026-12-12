@@ -20,6 +20,10 @@
   const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   const $ = id => document.getElementById(id);
   let tasks = [];
+  let aiRunInProgress = false;
+  const AI_COOLDOWN_MS = 13000;
+  const AI_COOLDOWN_KEY = 'davy_ai_next_allowed_at';
+  const nextAiAllowedAt = () => Number(localStorage.getItem(AI_COOLDOWN_KEY) || 0);
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   function message(id, text){ $(id).textContent = text; }
   function signedIn(user){
@@ -37,7 +41,10 @@
     $('visibleCount').textContent=visible.length+' dari '+tasks.length+' ditampilkan';
     $('list').innerHTML=visible.length?visible.map(t=>{
       const busy=/running|processing|menjalankan|berjalan/i.test(String(t.execution_status||''));
-      return '<div class="task"><div class="row"><b class="task-title">'+escapeHtml(t.title)+'</b><div><button class="run" data-run="'+t.id+'" '+(busy?'disabled':'')+'>'+(busy?'AI sedang bekerja…':'Jalankan AI')+'</button><button class="delete" data-delete="'+t.id+'">Hapus</button></div></div><p class="muted">Penanggung jawab: '+escapeHtml(t.agent)+' · Dibuat: '+(t.created_at?new Date(t.created_at).toLocaleString('id-ID'):'—')+'</p>'+(t.notes?'<p>'+escapeHtml(t.notes)+'</p>':'')+'<div class="row"><select data-status="'+t.id+'" aria-label="Status tugas"><option '+(t.status==='Belum dimulai'?'selected':'')+' value="Belum dimulai">Belum dimulai</option><option '+(t.status==='Dalam proses'?'selected':'')+' value="Dalam proses">Dalam proses</option><option '+(t.status==='Selesai'?'selected':'')+' value="Selesai">Selesai</option></select><span class="pill">AI: '+escapeHtml(t.execution_status||'Belum dijalankan')+'</span></div>'+(t.execution_result?'<div class="result">'+escapeHtml(t.execution_result)+'</div>':'')+(t.executed_at?'<p class="muted">Eksekusi terakhir: '+new Date(t.executed_at).toLocaleString('id-ID')+'</p>':'')+'</div>';
+      const cooling=Date.now()<nextAiAllowedAt();
+      const disabled=busy||aiRunInProgress||cooling;
+      const runLabel=busy?'AI sedang bekerja…':aiRunInProgress?'Antrean AI berjalan…':cooling?'Menunggu kuota…':'Jalankan AI';
+      return '<div class="task"><div class="row"><b class="task-title">'+escapeHtml(t.title)+'</b><div><button class="run" data-run="'+t.id+'" '+(disabled?'disabled':'')+'>'+runLabel+'</button><button class="delete" data-delete="'+t.id+'">Hapus</button></div></div><p class="muted">Penanggung jawab: '+escapeHtml(t.agent)+' · Dibuat: '+(t.created_at?new Date(t.created_at).toLocaleString('id-ID'):'—')+'</p>'+(t.notes?'<p>'+escapeHtml(t.notes)+'</p>':'')+'<div class="row"><select data-status="'+t.id+'" aria-label="Status tugas"><option '+(t.status==='Belum dimulai'?'selected':'')+' value="Belum dimulai">Belum dimulai</option><option '+(t.status==='Dalam proses'?'selected':'')+' value="Dalam proses">Dalam proses</option><option '+(t.status==='Selesai'?'selected':'')+' value="Selesai">Selesai</option></select><span class="pill">AI: '+escapeHtml(t.execution_status||'Belum dijalankan')+'</span></div>'+(t.execution_result?'<div class="result">'+escapeHtml(t.execution_result)+'</div>':'')+(t.executed_at?'<p class="muted">Eksekusi terakhir: '+new Date(t.executed_at).toLocaleString('id-ID')+'</p>':'')+'</div>';
     }).join(''):'<p class="muted">'+(tasks.length?'Tidak ada tugas yang cocok dengan filter.':'Belum ada tugas. Tambahkan tugas pertama.')+'</p>';
   }
   async function loadTasks(){
@@ -98,8 +105,14 @@
     const runButton=e.target.closest('[data-run]');
     if(runButton){
       const id=runButton.dataset.run;
-      runButton.disabled=true;runButton.textContent='Menjalankan...';
-      message('taskMessage','Meminta AI mengerjakan tugas. Jangan tutup halaman sampai proses selesai...');
+      if(aiRunInProgress){message('taskMessage','Satu tugas AI sedang berjalan. Tunggu sampai selesai sebelum menjalankan tugas lain.');return;}
+      const waitMs=nextAiAllowedAt()-Date.now();
+      if(waitMs>0){message('taskMessage','Pembatas kuota aktif. Tunggu '+Math.ceil(waitMs/1000)+' detik sebelum menjalankan tugas berikutnya.');return;}
+      aiRunInProgress=true;
+      localStorage.setItem(AI_COOLDOWN_KEY,String(Date.now()+AI_COOLDOWN_MS));
+      document.querySelectorAll('[data-run]').forEach(b=>{b.disabled=true;b.textContent='Antrean AI berjalan…';});
+      runButton.textContent='Menjalankan...';
+      message('taskMessage','AI sedang mengerjakan satu tugas. Untuk menjaga batas Free Tier, tugas berikutnya baru dapat dimulai setelah jeda minimal 13 detik.');
       try{
         const {data,error}=await client.functions.invoke('run-office-task',{body:{task_id:id}});
         if(error){
@@ -127,7 +140,8 @@
         await loadTasks();
         message('taskMessage','KESALAHAN KONEKSI/EKSEKUSI: '+detail);
       }finally{
-        runButton.disabled=false;runButton.textContent='Jalankan AI';
+        aiRunInProgress=false;
+        render();
       }
       return;
     }
