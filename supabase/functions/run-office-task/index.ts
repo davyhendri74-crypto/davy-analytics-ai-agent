@@ -107,6 +107,31 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Global server-side quota gate: shared across browsers and users.
+    const { data: gateRows, error: gateError } = await admin.rpc(
+      "office_ai_acquire_slot",
+      { p_min_interval_seconds: 13 },
+    );
+    if (gateError) {
+      console.error("Global AI rate gate unavailable", gateError.message);
+      return reply(503, {
+        error: "Global AI rate gate is not installed. Apply supabase/migrations/20261213_global_ai_rate_gate.sql first.",
+        detail: gateError.message,
+      });
+    }
+    const gate = Array.isArray(gateRows) ? gateRows[0] : gateRows;
+    if (!gate?.allowed) {
+      const waitSeconds = Math.max(1, Number(gate?.retry_after_seconds || 13));
+      await logActivity("rate_limited", "warning", "Eksekusi ditunda oleh pengatur kuota AI global.", {
+        provider: "gemini",
+        retry_after_seconds: waitSeconds,
+      });
+      return reply(429, {
+        error: "Batas frekuensi AI global aktif. Silakan coba kembali setelah jeda.",
+        retry_after_seconds: waitSeconds,
+      });
+    }
+
     // Atomic claim: only one request can move a task into Berjalan.
     const now = new Date().toISOString();
     const { data: claimedTask, error: claimError } = await admin
