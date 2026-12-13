@@ -122,6 +122,11 @@
             if(ctx&&typeof ctx.clone==='function'){
               const body=await ctx.clone().json();
               detail=body.error||body.message||JSON.stringify(body);
+              const retrySeconds=Number(body.retry_after_seconds||0);
+              if(retrySeconds>0){
+                localStorage.setItem(AI_COOLDOWN_KEY,String(Date.now()+(retrySeconds+1)*1000));
+                detail+='\nPengatur kuota global: coba lagi dalam '+retrySeconds+' detik.';
+              }
             }
           }catch(_){}
           await loadTasks();
