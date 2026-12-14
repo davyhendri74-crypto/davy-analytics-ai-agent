@@ -23,8 +23,13 @@ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 async function verifyAdmin(){const {data:{user},error}=await db.auth.getUser();if(error||!user)return false;const {data:p,error:e}=await db.from("profiles").select("role,full_name").eq("id",user.id).maybeSingle();if(e)throw e;if(p?.role!=="admin"){await db.auth.signOut();throw new Error("Akun ini belum memiliki peran admin/dosen.");}return true;}
 async function showApp(){el("loginPanel").classList.add("hidden");el("dashboard").classList.remove("hidden");el("logout").classList.remove("hidden");await loadData();}
 async function loadData(){if(busy)return;busy=true;el("refresh").disabled=true;note("Mengambil ringkasan analitik…");try{
-const results=await Promise.all([db.from("analytics_session_overview").select("*").order("created_at",{ascending:false}),db.from("analytics_question_difficulty").select("*").order("correct_rate_pct",{ascending:true}),db.from("analytics_topic_outcomes").select("*").order("correct_rate_pct",{ascending:true}),db.rpc("admin_recent_audit_events")]);
-for(const r of results)if(r.error)throw r.error;const sessions=results[0].data||[],difficulty=results[1].data||[],topics=results[2].data||[],audit=results[3].data||[];
+const results=await Promise.all([db.from("analytics_session_overview").select("*").order("created_at",{ascending:false}),db.from("analytics_question_difficulty").select("*").order("correct_rate_pct",{ascending:true}),db.from("analytics_topic_outcomes").select("*").order("correct_rate_pct",{ascending:true})]);
+for(const r of results)if(r.error)throw r.error;
+const sessions=results[0].data||[],difficulty=results[1].data||[],topics=results[2].data||[];
+// Audit telemetry is an optional subsystem: its failure must not take down academic analytics.
+const auditResult=await db.rpc("admin_recent_audit_events");
+const audit=auditResult.error?[]:(auditResult.data||[]);
+
 const participants=sessions.reduce((a,x)=>a+Number(x.participant_count||0),0),submissions=sessions.reduce((a,x)=>a+Number(x.submission_count||0),0),completion=participants?100*submissions/participants:0;
 el("mSessions").textContent=fmt(sessions.length);el("mParticipants").textContent=fmt(participants);el("mSubmissions").textContent=fmt(submissions);el("mCompletion").textContent=fmt(completion)+"%";
 el("sessionsBody").innerHTML=sessions.map(x=>"<tr><td>"+esc(x.session_title)+"</td><td><span class='pill'>"+esc(x.status)+"</span></td><td class='num'>"+fmt(x.participant_count)+"</td><td class='num'>"+fmt(x.submission_count)+"</td><td class='num'>"+(x.completion_rate_pct==null?"—":fmt(x.completion_rate_pct)+"%")+"</td></tr>").join("")||"<tr><td colspan='5'>Belum ada sesi.</td></tr>";
@@ -34,9 +39,20 @@ el("topics").innerHTML=rows.map(x=>"<div class='bar-row'><span>"+esc(x.name)+"</
 el("difficultyBody").innerHTML=difficulty.slice(0,50).map(x=>"<tr><td>"+esc(x.code)+"</td><td>"+esc(x.topic)+"</td><td class='num'>"+fmt(x.response_count)+"</td><td class='num'>"+fmt(x.correct_count)+"</td><td class='num'>"+(x.correct_rate_pct==null?"—":fmt(x.correct_rate_pct)+"%")+"</td><td class='num'>"+fmt(x.avg_concept_score)+"</td><td class='num'>"+fmt(x.avg_analysis_score)+"</td></tr>").join("")||"<tr><td colspan='7'>Belum ada data respons.</td></tr>";
 const low=difficulty.filter(x=>Number(x.response_count)>0&&x.correct_rate_pct!=null).sort((a,b)=>Number(a.correct_rate_pct)-Number(b.correct_rate_pct)).slice(0,5),pending=sessions.reduce((n,x)=>n+Math.max(0,Number(x.participant_count||0)-Number(x.submission_count||0)),0);
 el("insights").innerHTML="<p><b>"+pending+"</b> peserta pada sesi yang tercatat belum mengirim jawaban. Periksa jadwal dan status sesi sebelum menghubungi mahasiswa.</p>"+(low.length?"<p>Soal dengan tingkat jawaban benar terendah (ada respons): <b>"+low.map(x=>esc(x.code)+" · "+fmt(x.correct_rate_pct)+"%").join(", ")+"</b>. Tinjau materi, redaksi, dan distraktor sebelum merevisi soal.</p>":"<p>Belum cukup respons untuk mengidentifikasi soal yang sulit.</p>")+"<p>Gunakan empat dimensi rubrik (konsep, analisis, bukti, kejelasan) sebagai bahan telaah argumentasi. Copilot ini belum memberikan nilai otomatis.</p>";
-el("auditBody").innerHTML=audit.map(x=>"<tr><td>"+esc(new Date(x.occurred_at).toLocaleString("id-ID"))+"</td><td>"+esc(x.actor_id||"system/anon")+"</td><td>"+esc(x.entity_table)+" · "+esc(x.entity_id||"—")+"</td><td><span class='pill'>"+esc(x.operation)+"</span></td><td>"+esc((x.changed_columns||[]).join(", "))+"</td></tr>").join("")||"<tr><td colspan='5'>Belum ada peristiwa audit.</td></tr>";el("updated").textContent="Diperbarui: "+new Date().toLocaleString("id-ID");note("Analitik berhasil dimuat. Tampilan ini hanya menyajikan agregat untuk akun admin.","notice ok");
+el("auditBody").innerHTML=auditResult.error?"<tr><td colspan='5'>Audit log belum dapat diakses oleh akun ini. Analitik akademik tetap tersedia. Detail: "+esc(auditResult.error.message)+"</td></tr>":(audit.map(x=>"<tr><td>"+esc(new Date(x.occurred_at).toLocaleString("id-ID"))+"</td><td>"+esc(x.actor_id||"system/anon")+"</td><td>"+esc(x.entity_table)+" · "+esc(x.entity_id||"—")+"</td><td><span class='pill'>"+esc(x.operation)+"</span></td><td>"+esc((x.changed_columns||[]).join(", "))+"</td></tr>").join("")||"<tr><td colspan='5'>Belum ada peristiwa audit.</td></tr>");el("updated").textContent="Diperbarui: "+new Date().toLocaleString("id-ID");note("Analitik akademik berhasil dimuat."+ (auditResult.error?" Modul audit belum tersedia untuk akun ini.":" Audit log berhasil dimuat."),"notice ok");
 }catch(e){note("Gagal memuat analitik: "+(e.message||"Periksa hak akses dan koneksi."),"notice error");}finally{busy=false;el("refresh").disabled=false;}}
 el("loginForm").addEventListener("submit",async e=>{e.preventDefault();el("loginMsg").textContent="Memverifikasi akun…";try{const {error}=await db.auth.signInWithPassword({email:el("email").value,password:el("password").value});if(error)throw error;await verifyAdmin();await showApp();}catch(err){el("loginMsg").textContent=err.message||"Login gagal.";await db.auth.signOut();}});
 el("refresh").addEventListener("click",loadData);el("logout").addEventListener("click",async()=>{await db.auth.signOut();el("dashboard").classList.add("hidden");el("loginPanel").classList.remove("hidden");el("logout").classList.add("hidden");el("password").value="";});
-db.auth.onAuthStateChange(async(_event,session)=>{if(session){try{await verifyAdmin();await showApp();}catch(e){note(e.message,"notice error");}}});
+// Never run Supabase network calls inside onAuthStateChange: defer them until after the callback returns.
+let authCheckQueued=false;
+db.auth.onAuthStateChange((_event,session)=>{
+ if(!session){el("dashboard").classList.add("hidden");el("logout").classList.add("hidden");el("loginPanel").classList.remove("hidden");return;}
+ if(authCheckQueued)return;
+ authCheckQueued=true;
+ queueMicrotask(async()=>{
+  try{await verifyAdmin();await showApp();}
+  catch(e){note(e.message,"notice error");}
+  finally{authCheckQueued=false;}
+ });
+});
 </script></body></html>
