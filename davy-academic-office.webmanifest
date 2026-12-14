@@ -1,0 +1,10 @@
+{
+  "name": "DAVY AI Academic Office FEBI",
+  "short_name": "DAVY Academic",
+  "description": "Academic office command center for FEBI",
+  "start_url": "./davy-ai-academic-office.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f7fb",
+  "theme_color": "#102c46"
+}
