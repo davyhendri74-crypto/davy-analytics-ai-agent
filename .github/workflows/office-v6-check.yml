@@ -1,0 +1,50 @@
+name: Davy AI Office v6 validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "office-v6/**"
+      - ".github/workflows/office-v6-check.yml"
+  pull_request:
+    paths:
+      - "office-v6/**"
+      - ".github/workflows/office-v6-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-static-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check required staging files
+        run: |
+          test -s office-v6/index.html
+          test -s office-v6/README.md
+          test -s office-v6/_headers
+
+      - name: Validate HTML document structure
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("office-v6/index.html").read_text(encoding="utf-8")
+          required = ["<!doctype html>", "<html", "<head>", "<body>", "</html>"]
+          missing = [item for item in required if item not in html.lower()]
+          if missing:
+              raise SystemExit(f"Missing HTML markers: {missing}")
+          if "Davy AI Office" not in html:
+              raise SystemExit("Expected application title is missing")
+          print("HTML staging structure: OK")
+          PY
+
+      - name: Reject obvious committed secrets
+        run: |
+          if grep -RniE '(sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|SUPABASE_SERVICE_ROLE_KEY[[:space:]]*=[[:space:]]*["'"''][^"'"'']+)' office-v6; then
+            echo "Potential secret detected. Remove it from the commit."
+            exit 1
+          fi
+          echo "No obvious secret patterns found."
