@@ -1,28 +1,42 @@
 # Davy AI Office v6 — Global Command Center
 
-This directory is the isolated deployment surface for Davy AI Office v6 inside the existing `davy-analytics-ai-agent` repository.
+This directory is an isolated staging surface for Davy AI Office v6 in the existing repository. Other projects and the repository root application must remain untouched.
 
-## Deployment status
-- A lightweight public staging landing page is present at `office-v6/index.html`.
-- The full standalone v6 application package remains a separate artifact and must be installed here as the production application entry point after reviewing its local-backend dependencies.
-- The existing root application and other repository paths are intentionally untouched.
-- Do not publish credentials, API keys, private datasets, student records, or local database files.
+## Current verified state
 
-## Cloudflare Pages
-Create a Pages project connected to this repository:
+- `office-v6/index.html` is a static staging/announcement page, **not** the full v6 workspace.
+- `office-v6/_headers` supplies baseline browser security headers.
+- `.github/workflows/office-v6-check.yml` runs structural and basic secret-pattern checks for changes in this directory.
+- The full standalone v6 package is maintained separately as `Davy_AI_Office_v6_Global_Ready_Package.zip`; it has not yet been installed as this directory's production entry point.
+- A passing staging check is not a security audit, runtime test, or proof of production readiness.
+
+## Cloudflare Pages staging
+
+Create a **new, separate** Cloudflare Pages project connected to this repository. Do not reuse or modify the existing Game Kebanksentralan Pages project.
+
+Suggested settings:
 - Production branch: `main`
-- Build command: none
+- Build command: none (static HTML)
 - Build output directory: `office-v6`
-- Root URL path: `/office-v6/`
 
-The public staging URL will be the Pages project URL with `/office-v6/` appended. The exact URL is not known until the Pages project is created and its first deployment succeeds.
+With `office-v6` selected as the output directory, the staging page is served at the Pages project's root URL (not automatically at `/office-v6/`). The exact public URL exists only after the project is created and a deployment succeeds. No successful Cloudflare deployment is asserted by this repository documentation.
 
-## Production hardening before public use
-1. Replace the staging landing page with the reviewed full v6 frontend.
-2. Move document ingestion and Python-only functions to a secured backend service; Pages serves static assets only.
-3. Add authentication, role-based authorization, server-side secret storage, rate limits, audit logs, backups, and privacy controls.
-4. Test browser compatibility, mobile layout, file handling, model connectivity, and restore procedures.
-5. Keep student assessment data in a separate protected system; do not expose it through this public site.
+## Production architecture gates
 
-## Local application
-Use the separately supplied `Davy_AI_Office_v6_Global_Ready_Package.zip` for the local Python backend and offline workflow. Follow its README and install requirements before starting the backend.
+Cloudflare Pages serves static frontend assets; it does not run the supplied Python backend. Before enabling operational or multi-user use:
+
+1. Review and adapt the full frontend; remove or replace local-only assumptions such as `127.0.0.1`, `localhost`, browser-local persistence, and direct local model endpoints.
+2. Deploy backend services separately behind HTTPS. Never expose the local development server directly to the public internet.
+3. Implement server-side authentication and authorization (RBAC), tenant/user data isolation, CSRF protections where applicable, input validation, upload size/type limits, rate limits, and secure session handling.
+4. Store provider credentials only in server-side environment secrets. Never commit API keys, tokens, private datasets, student records, or local database files.
+5. Add auditable access and change logs, retention/deletion controls, encrypted backups, tested restore procedures, monitoring, and incident response.
+6. Test supported browsers and mobile devices, accessibility, upload/download flows, model timeouts and failures, concurrency, and backup restoration.
+7. Keep student assessment data in a separate protected system; do not expose it through a public staging site.
+
+## Local package
+
+The separately supplied `Davy_AI_Office_v6_Global_Ready_Package.zip` contains the standalone frontend and a Python local backend for local workflows. Follow the package README and install requirements. Its local backend and local model integrations are not cloud services and must not be treated as production endpoints.
+
+## Validation workflow scope
+
+The GitHub Actions workflow is a lightweight repository guard for the staging files. It does not validate the full local package, execute the application in a browser, test AI provider connectivity, perform penetration testing, or deploy Cloudflare Pages.
