@@ -22,7 +22,7 @@ footer{text-align:center;color:#8297b0;font-size:11px;padding:0 16px 18px}
 </style>
 </head>
 <body>
-<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · Live Task Operations</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn" id="refreshOffice">Refresh data</button><button class="btn primary" id="toggle">Pause animation</button><a class="btn" href="davy-ai-task-center.html" style="text-decoration:none">Task Center</a></div></header>
+<header><div class="brand"><div class="logo">DA</div><div><h1>Davy AI Office</h1><small>Virtual Office · Live Task Operations</small></div></div><div class="header-actions"><button class="btn" id="reset">Reset view</button><button class="btn" id="refreshOffice">Refresh data</button><button class="btn primary" id="toggle">Pause animation</button><a class="btn" href="#officeTaskForm" style="text-decoration:none">Task Center</a></div></header>
 <main>
 <section class="scene-wrap"><div class="scene-top"><span class="pill">🏢 Kantor Digital Davy AI</span><span class="pill" id="clock">Office simulation · active</span></div><div id="scene"></div><div class="hint">Drag untuk memutar · scroll untuk zoom · klik agent untuk melihat peran</div></section>
 <aside class="sidebar">
@@ -100,7 +100,7 @@ function renderTasks(){
 }
 function renderOffice(){
  renderAgents();renderTasks();
- document.querySelectorAll('.office-agent').forEach(b=>b.addEventListener('click',()=>{const a=officeAgents[Number(b.dataset.agent)];const assigned=officeTasks.filter(t=>agentKey(t.agent)===Number(b.dataset.agent));const detail=assigned.length?assigned.map(t=>'• '+t.title+' ['+(t.execution_status||'Belum dijalankan')+']').join('\n'):'Belum ada tugas yang ditugaskan.';noticeEl.textContent=a.name+' — '+a.role+'\n'+detail; }));
+ document.querySelectorAll('.office-agent').forEach(b=>b.addEventListener('click',()=>{const a=officeAgents[Number(b.dataset.agent)];const assigned=officeTasks.filter(t=>agentKey(t.agent_key)===Number(b.dataset.agent));const detail=assigned.length?assigned.map(t=>'• '+t.title+' ['+(t.execution_status||'Belum dijalankan')+']').join('\n'):'Belum ada tugas yang ditugaskan.';noticeEl.textContent=a.name+' — '+a.role+'\n'+detail; }));
 }
 async function connectOffice(){
  try{
